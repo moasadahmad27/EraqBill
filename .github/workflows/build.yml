@@ -326,10 +326,27 @@ jobs:
           -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
           -dontwarn com.google.mlkit.**
           PROEOF
+                    ICON=$(ls *.png | head -n1)
+          mkdir -p app/assets
+          cp "$ICON" app/assets/icon.png
+          convert "$ICON" -resize 62% -background "#3A0F34" -gravity center -extent 1024x1024 app/assets/icon_fg.png || cp "$ICON" app/assets/icon_fg.png
+          cat >> app/pubspec.yaml <<'ICEOF'
+
+          dev_dependencies:
+            flutter_launcher_icons: ^0.14.3
+
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "assets/icon.png"
+            adaptive_icon_background: "#3A0F34"
+            adaptive_icon_foreground: "assets/icon_fg.png"
+          ICEOF
+          sed -i 's/android:label="[^"]*"/android:label="EraqBill"/' app/android/app/src/main/AndroidManifest.xml
 
       - name: Get packages
         working-directory: app
-        run: flutter pub get
+        run: flutter pub get  && dart run flutter_launcher_icons
 
       - name: Build APK
         working-directory: app
