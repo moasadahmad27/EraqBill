@@ -19,6 +19,137 @@ jobs:
         with:
           channel: stable
 
+      - name: Apply UI fixes to main.dart
+        run: |
+          python3 - main.dart <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          if 'class NavBar' in s:
+              print('already patched'); sys.exit(0)
+
+          old = "              Expanded(child: pages[tab]),\n"
+          new = """              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  transitionBuilder: (w, a) => FadeTransition(
+                    opacity: a,
+                    child: SlideTransition(
+                      position: Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero).animate(a),
+                      child: w,
+                    ),
+                  ),
+                  child: KeyedSubtree(key: ValueKey(tab), child: pages[tab]),
+                ),
+              ),
+          """
+          assert old in s
+          s = s.replace(old, new)
+
+          a = s.index("          bottomNavigationBar: Column(")
+          b = s.index("        );\n      },\n    );\n  }\n}\n\n/* ---------- BILL TAB")
+          s = s[:a] + "          bottomNavigationBar: NavBar(index: tab, onTap: (i) => setState(() => tab = i)),\n" + s[b:]
+
+          navbar = """
+          class NavBar extends StatelessWidget {
+            final int index;
+            final ValueChanged<int> onTap;
+            const NavBar({super.key, required this.index, required this.onTap});
+
+            static const items = <List<dynamic>>[
+              [Icons.receipt_long_outlined, Icons.receipt_long, 'Bill'],
+              [Icons.inventory_2_outlined, Icons.inventory_2, 'Items'],
+              [Icons.bar_chart_outlined, Icons.bar_chart, 'Hisaab'],
+              [Icons.settings_outlined, Icons.settings, 'Settings'],
+            ];
+
+            @override
+            Widget build(BuildContext context) {
+              return Container(
+                decoration: const BoxDecoration(color: surf, border: Border(top: BorderSide(color: lineC))),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(
+                        height: 60,
+                        child: LayoutBuilder(builder: (c, box) {
+                          final w = box.maxWidth / 4;
+                          return Stack(children: [
+                            AnimatedPositioned(
+                              duration: const Duration(milliseconds: 340),
+                              curve: const Cubic(.3, .9, .3, 1),
+                              left: index * w,
+                              top: 0,
+                              width: w,
+                              height: 60,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 2),
+                                child: DecoratedBox(decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(12))),
+                              ),
+                            ),
+                            Row(
+                              children: List.generate(4, (i) {
+                                final on = i == index;
+                                return Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => onTap(i),
+                                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                                      Icon(on ? items[i][1] as IconData : items[i][0] as IconData, size: 24, color: on ? ink : muted),
+                                      const SizedBox(height: 2),
+                                      Text(items[i][2] as String, style: ts(12, w: on ? FontWeight.w700 : FontWeight.w500, c: on ? ink : muted)),
+                                    ]),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ]);
+                        }),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Text('Built by ', style: ts(11, c: muted)),
+                        Text('Er_Asad Aqbal', style: ts(11, w: FontWeight.w600)),
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(99)),
+                          child: Text('ERAQ', style: ts(10, w: FontWeight.w700, c: gold)),
+                        ),
+                      ]),
+                    ]),
+                  ),
+                ),
+              );
+            }
+          }
+
+          """
+          m = "/* ---------- BILL TAB ---------- */"
+          assert m in s
+          s = s.replace(m, navbar + m, 1)
+
+          old = "          MobileScanner(controller: mc!, onDetect: onDetect),\n"
+          new = """          MobileScanner(
+                      controller: mc!,
+                      onDetect: onDetect,
+                      errorBuilder: (ctx, err, child) => Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text('Camera error: ${err.errorCode.name}\\n${err.errorDetails?.message ?? ''}',
+                              textAlign: TextAlign.center, style: ts(14, c: Colors.white)),
+                        ),
+                      ),
+                    ),
+          """
+          assert old in s
+          s = s.replace(old, new)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('patched')
+          PYEOF
+
       - name: Create Android project and copy our code
         run: |
           flutter create --platforms=android --org com.eraq --project-name store_billing app
