@@ -150,14 +150,182 @@ jobs:
           print('patched')
           PYEOF
 
+      - name: Add HD bill image sharing
+        run: |
+          cat > bill_image.dart <<'DARTEOF'
+          import 'dart:io';
+          import 'dart:math';
+          import 'dart:typed_data';
+          import 'dart:ui' as ui;
+
+          import 'package:flutter/material.dart';
+          import 'package:path_provider/path_provider.dart';
+          import 'package:share_plus/share_plus.dart';
+
+          import 'main.dart';
+
+          void _text(Canvas c, String t, double x, double top,
+              {double size = 28, FontWeight w = FontWeight.w400, Color col = ink, String align = 'l', double maxW = 10000}) {
+            final tp = TextPainter(
+              text: TextSpan(text: t, style: TextStyle(fontSize: size, fontWeight: w, color: col)),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              ellipsis: '…',
+            )..layout(maxWidth: maxW);
+            double dx = x;
+            if (align == 'r') dx = x - tp.width;
+            if (align == 'c') dx = x - tp.width / 2;
+            tp.paint(c, Offset(dx, top));
+          }
+
+          void _dashed(Canvas c, double x1, double x2, double y) {
+            final p = Paint()
+              ..color = lineC
+              ..strokeWidth = 2;
+            for (double x = x1; x < x2; x += 16) {
+              c.drawLine(Offset(x, y), Offset(min(x + 8, x2), y), p);
+            }
+          }
+
+          Future<Uint8List> billPng(Map<String, dynamic> s) async {
+            const double W = 900, M = 36, P = 44, rowH = 96, headH = 176, totH = 150, footH = 150;
+            const double CW = W - 2 * M;
+            final items = (s['items'] as List).cast<Map<String, dynamic>>();
+            final n = items.length;
+            final disc = r2(nn(s['total']) - nn(s['final']));
+            final hasDisc = disc != 0;
+            final double H = M + headH + n * rowH + (hasDisc ? 72 : 0) + totH + footH + M;
+            const double scale = 2.0;
+
+            final rec = ui.PictureRecorder();
+            final c = Canvas(rec);
+            c.scale(scale, scale);
+            c.drawRect(Rect.fromLTWH(0, 0, W, H), Paint()..color = ice);
+
+            final card = RRect.fromRectAndRadius(Rect.fromLTWH(M, M, CW, H - 2 * M), const Radius.circular(36));
+            c.drawRRect(
+              card.shift(const Offset(0, 10)),
+              Paint()
+                ..color = const Color(0x2E3A0F34)
+                ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
+            );
+            c.drawRRect(card, Paint()..color = Colors.white);
+            c.save();
+            c.clipRRect(card);
+
+            c.drawRect(Rect.fromLTWH(M, M, CW, headH), Paint()..color = ink);
+            _text(c, store.shopName, M + P, M + 34, size: 54, w: FontWeight.w700, col: Colors.white, maxW: CW - 2 * P);
+            _text(c, fmtDate(s['ts'] as int), M + P, M + 112, size: 28, col: gold);
+            _text(c, '$n ${n == 1 ? 'item' : 'items'}', M + CW - P, M + 114, size: 26, col: ice, align: 'r');
+
+            double y = M + headH;
+            for (int k = 0; k < n; k++) {
+              final i = items[k];
+              if (k > 0) _dashed(c, M + P, M + CW - P, y);
+              final am = money(nn(i['amount']));
+              final amTp = TextPainter(
+                text: TextSpan(text: am, style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w700)),
+                textDirection: TextDirection.ltr,
+              )..layout();
+              _text(c, am, M + CW - P, y + 20, size: 36, w: FontWeight.w700, align: 'r');
+              _text(c, i['name'] as String, M + P, y + 12, size: 33, w: FontWeight.w600, maxW: CW - 2 * P - amTp.width - 24);
+              final rate = money(nn(i['rate'])) + (i['unit'] == 'kg' ? '/kg' : '');
+              _text(c, '${qtyLabel(nn(i['qty']), i['unit'] as String)}  ×  $rate', M + P, y + 56, size: 26, col: muted);
+              y += rowH;
+            }
+            c.drawLine(
+              Offset(M + P, y),
+              Offset(M + CW - P, y),
+              Paint()
+                ..color = ink
+                ..strokeWidth = 3,
+            );
+            if (hasDisc) {
+              _text(c, disc > 0 ? 'Discount' : 'Extra', M + P, y + 18, size: 30, w: FontWeight.w600, col: plum);
+              _text(c, '${disc > 0 ? '−' : '+'}${money(disc.abs())}', M + CW - P, y + 18, size: 30, w: FontWeight.w600, col: plum, align: 'r');
+              y += 72;
+            }
+
+            final bx = M + P - 14, bw = CW - 2 * P + 28, by = y + 22;
+            c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, bw, 104), const Radius.circular(26)), Paint()..color = gold);
+            _text(c, 'TOTAL', bx + 30, by + 32, size: 34, w: FontWeight.w700);
+            _text(c, money(nn(s['final'])), bx + bw - 30, by + 18, size: 62, w: FontWeight.w700, align: 'r');
+            y += totH;
+
+            final mode = s['mode'] as String;
+            final cust = (s['customer'] as String?) ?? '';
+            const names = {'cash': 'Paid in cash', 'online': 'Paid online', 'udhaar': 'Udhaar'};
+            final label = (names[mode] ?? mode) + (cust.isNotEmpty ? ' · $cust' : '');
+            final col = mode == 'cash' ? goldDeep : (mode == 'udhaar' ? plum : ink);
+            final ltp = TextPainter(
+              text: TextSpan(text: label, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            final pw = ltp.width + 52;
+            c.drawRRect(
+              RRect.fromRectAndRadius(Rect.fromLTWH(M + (CW - pw) / 2, y + 8, pw, 58), const Radius.circular(29)),
+              Paint()
+                ..color = col
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 3,
+            );
+            _text(c, label, M + CW / 2, y + 22, size: 28, w: FontWeight.w600, col: col, align: 'c');
+            _text(c, 'Thank you! Visit again.', M + CW / 2, y + 90, size: 28, col: muted, align: 'c');
+            c.restore();
+
+            final img = await rec.endRecording().toImage((W * scale).round(), (H * scale).round());
+            final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+            return bd!.buffer.asUint8List();
+          }
+
+          Future<void> shareBill(Map<String, dynamic> s) async {
+            try {
+              toast('Making bill image…');
+              final bytes = await billPng(s);
+              final dir = await getTemporaryDirectory();
+              final f = File('${dir.path}/bill-${s['id']}.png');
+              await f.writeAsBytes(bytes, flush: true);
+              await Share.shareXFiles(
+                [XFile(f.path, mimeType: 'image/png')],
+                text: '${store.shopName} · Bill ${money(nn(s['final']))}',
+              );
+            } catch (e) {
+              toast('Could not make bill image', warn: true);
+            }
+          }
+          DARTEOF
+          python3 - main.dart <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          imp = "import 'package:flutter/services.dart';\n"
+          assert imp in s
+          s = s.replace(imp, imp + "import 'bill_image.dart';\n", 1)
+          old = "() => Share.share(txt)"
+          assert old in s
+          s = s.replace(old, "() => shareBill(s)", 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('bill share patched')
+          PYEOF
+
       - name: Create Android project and copy our code
         run: |
           flutter create --platforms=android --org com.eraq --project-name store_billing app
           cp pubspec.yaml app/pubspec.yaml
+          sed -i 's/^  share_plus: .*/&\n  path_provider: ^2.1.4/' app/pubspec.yaml
           cp main.dart app/lib/main.dart
+          cp bill_image.dart app/lib/bill_image.dart
           rm -rf app/test
           sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/>\n    <application#' app/android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="[^"]*"/android:label="Store Billing"/' app/android/app/src/main/AndroidManifest.xml
+          cat > app/android/app/proguard-rules.pro <<'PROEOF'
+          -keep class com.google.mlkit.** { *; }
+          -keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+          -keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
+          -keep class dev.steenbakker.mobile_scanner.** { *; }
+          -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+          -dontwarn com.google.mlkit.**
+          PROEOF
 
       - name: Get packages
         working-directory: app
@@ -165,7 +333,7 @@ jobs:
 
       - name: Build APK
         working-directory: app
-        run: flutter build apk --release
+        run: flutter build apk --release --no-shrink
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
